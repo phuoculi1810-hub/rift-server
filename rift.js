@@ -2,7 +2,8 @@ const http = require('http');
 const fs = require('fs');
 const readline = require('readline');
 
-const PORT = 3000;
+// 🌐 Đổi PORT động để tương thích hoàn toàn với Render, tránh lỗi nghẽn request
+const PORT = process.env.PORT || 3000;
 const DB_FILE = 'rift_database.json';
 const JOBIDS_FILE = 'jobids.txt';
 
@@ -26,14 +27,20 @@ function saveQueue() {
     fs.writeFileSync(JOBIDS_FILE, jobQueue.join('\n'));
 }
 
-// SERVER TỔNG ĐÀI
+// SERVER TỔNG ĐÀI ĐIỀU PHỐI
 const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
+    if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end();
+        return;
+    }
+
+    // Nhận báo cáo tuổi server từ các acc clone gửi về
     if (req.url === '/report' && req.method === 'POST') {
-        // Nhận báo cáo từ Game
         let body = '';
         req.on('data', chunk => { body += chunk.toString(); });
         req.on('end', () => {
@@ -46,51 +53,65 @@ const server = http.createServer((req, res) => {
                         timestamp: Math.floor(Date.now() / 1000)
                     };
                     saveDb();
-                    console.log(`\n[REPORT] Server: ${jobId.substring(0,8)}... | Tuoi: ${ageMinutes}m`);
+                    console.log(`[REPORT] Quét thành công: ${jobId.substring(0,8)}... | Tuổi gốc: ${ageMinutes}m`);
                 }
             } catch (e) {}
             res.end('OK');
         });
+
+    // Cấp phát phòng tiếp theo và XOÁ KHỎI HÀNG ĐỢI (Đúng ý ông)
     } else if (req.url === '/next' && req.method === 'GET') {
-        // Game hoi server tiep theo de nhay
-        let nextId = jobQueue.shift(); 
+        let nextId = jobQueue.shift(); // 🎯 Bốc ra và xóa vĩnh viễn khỏi list chờ quét
         saveQueue();
+        
         if (nextId) {
-            console.log(`\n[DISPATCH] Da gui JobId tiep theo: ${nextId.substring(0,8)}... (Con lai: ${jobQueue.length})`);
+            console.log(`[DISPATCH] Đã giao việc JobId: ${nextId.substring(0,8)}... (Còn lại trong list chờ: ${jobQueue.length})`);
             res.end(nextId);
         } else {
-            res.end('NONE');
+            console.log(`[ALERT] Đã quét sạch sành sanh toàn bộ danh sách phòng!`);
+            res.end('NONE'); // Hết phòng để quét
         }
+
+    // 📱 CỔNG TRUY CẬP XEM KẾT QUẢ QUÉT BẰNG ĐIỆN THOẠI
+    } else if (req.url === '/get-rift' && req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end(getServersList('Rift'));
+
+    } else if (req.url === '/get-boss' && req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end(getServersList('Boss'));
+
+    } else if (req.url === '/get-list' && req.method === 'GET') {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        let output = `--- DANH SÁCH TOÀN BỘ SERVER ĐÃ QUÉT ĐƯỢC (${Object.keys(serverDb).length} phòng) ---\n\n`;
+        for (let id in serverDb) {
+            output += `- Mã phòng: ${id} | Tuổi hiện tại: ${calculateCurrentAge(id)} phút\n`;
+        }
+        res.end(output);
+
     } else {
-        res.end('Rift Brain Central is Running...');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end(`Tổng đài Scanner đang chạy...\nCòn lại: ${jobQueue.length} phòng chưa quét.\nĐã lưu trữ: ${Object.keys(serverDb).length} dữ liệu phòng.`);
     }
 });
 
 server.listen(PORT, () => {
     console.log(`\n==================================================`);
-    console.log(`🚀 RIFT BRAIN CENTRAL - TONG DAI DIEU PHOI`);
-    console.log(`📍 URL: http://localhost:${PORT}`);
-    console.log(`📊 Dang quan ly: ${jobQueue.length} JobIds.`);
-    console.log(`--------------------------------------------------`);
-    console.log(`Lenh: /rift, /boss, /list, /clear, /reload`);
+    console.log(`🚀 RIFT SCANNER CENTRAL RUNNING ON PORT: ${PORT}`);
+    console.log(`📊 Đang có sẵn: ${jobQueue.length} phòng chờ các acc clone đến bốc.`);
     console.log(`==================================================\n`);
 });
 
-// Giao dien Console
+// Giữ lại CLI để ông dùng dưới máy tính cá nhân nếu cần
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
 rl.on('line', (line) => {
     const cmd = line.trim().toLowerCase();
-    if (cmd === '/rift' || cmd === 'rift') findServers("Rift");
-    else if (cmd === '/boss' || cmd === 'boss') findServers("Boss");
+    if (cmd === '/rift' || cmd === 'rift') console.log(getServersList("Rift"));
+    else if (cmd === '/boss' || cmd === 'boss') console.log(getServersList("Boss"));
     else if (cmd === '/reload') {
         jobQueue = fs.readFileSync(JOBIDS_FILE, 'utf8').split('\n').map(l => l.trim()).filter(l => l !== "");
-        console.log(`✅ Da nap lai ${jobQueue.length} JobIds tu file.`);
+        console.log(`✅ Đã nạp lại ${jobQueue.length} JobIds mới vào danh sách chờ.`);
     }
-    else if (cmd === '/list') {
-        console.log(`\n--- DATABASE (${Object.keys(serverDb).length} servers) ---`);
-        for (let id in serverDb) console.log(`- ${id.substring(0,8)}...: ${calculateCurrentAge(id)}m`);
-    }
-    else if (cmd === '/clear') { serverDb = {}; saveDb(); console.log("🧹 Database cleared."); }
 });
 
 function calculateCurrentAge(jobId) {
@@ -100,9 +121,10 @@ function calculateCurrentAge(jobId) {
     return data.ageAtScan + Math.floor((now - data.timestamp) / 60);
 }
 
-function findServers(type) {
+function getServersList(type) {
     let found = [];
-    console.log(`\n🔍 DANG TIM ${type.toUpperCase()}...`);
+    let output = `=== KẾT QUẢ PHÂN TÍCH THỜI GIAN ${type.toUpperCase()} ===\n\n`;
+    
     for (let jobId in serverDb) {
         const age = calculateCurrentAge(jobId);
         let diff = 0;
@@ -127,11 +149,14 @@ function findServers(type) {
     if (found.length > 0) {
         found.sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff));
         found.forEach(s => {
-            const status = s.diff > 0 ? `SAP CO (con ${s.diff}p)` : `VUA CO (${Math.abs(s.diff)}p truoc)`;
-            console.log(`✅ [${s.target}] Server: ${s.jobId}`);
-            console.log(`   - Tuoi: ${Math.floor(s.age/60)}h${s.age%60}m | Trang thai: ${status}`);
-            console.log(`   - Join: game:GetService('TeleportService'):TeleportToPlaceInstance(13358463560, '${s.jobId}')\n`);
+            const status = s.diff > 0 ? `SẮP CÓ (còn ${s.diff} phút nữa)` : `VỪA RA MẤT (${Math.abs(s.diff)} phút trước)`;
+            output += `✅ [Mốc ra: ${s.target}] Server ID: ${s.jobId}\n`;
+            output += `   - Tuổi hiện tại của server này: ${Math.floor(s.age/60)}h${s.age%60}m\n`;
+            output += `   - Tình trạng: ${status}\n`;
+            output += `   - Lệnh vào thẳng phòng: game:GetService('TeleportService'):TeleportToPlaceInstance(13358463560, '${s.jobId}')\n\n`;
         });
-    } else { console.log(`❌ Khong tim thay server nao gan moc ${type}.`); }
+    } else {
+        output += `❌ Hiện tại không có server nào đã quét trùng với mốc xuất hiện ${type}.\n`;
+    }
+    return output;
 }
-
