@@ -1,0 +1,11 @@
+{
+  "name": "roblox-rift-brain",
+  "version": "1.0.0",
+  "main": "rift.js",
+  "scripts": {
+    "start": "node rift.js"
+  },
+  "dependencies": {
+    "axios": "^1.16.0"
+  }
+}
